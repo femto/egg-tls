@@ -4,7 +4,7 @@
 //     defer a.free(chain)
 //     try chain.add(a, leaf_der)            // the server's, leaf first
 //     try chain.add(a, intermediate_der)
-//     try x509.verify(chain, roots, "example.com", clock.now() / 1000000000)
+//     try x509.verify(chain, roots, "example.com", time.now() / 1000000000)
 //
 // roots is a CertList too (tls/roots reads the system's). verify walks
 // the chain in the order the server sent it: each certificate must be

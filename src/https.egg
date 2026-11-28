@@ -5,7 +5,7 @@
 //
 //     const trusted = try roots.system(a, files)    // once, for every request
 //     defer a.free(trusted)
-//     const r = try https.fetch(net, a, rng, clock, trusted, "GET", "https://example.com/", "", "", http.options())
+//     const r = try https.fetch(net, a, trusted, "GET", "https://example.com/", "", "", http.options())
 //     defer r.deinit(a)
 //     io.print(r.status, " ", r.body)
 //
@@ -20,7 +20,7 @@
 // Content-Length, not chunked) must end with the server's close_notify:
 // a TCP connection that just ends is error.Truncated, since anyone on the
 // path can end one.
-uses alloc, net, rand, time
+uses alloc, net
 
 const tls = @import("tls.egg")
 const x509 = @import("x509.egg")
@@ -126,7 +126,7 @@ fn follows(current: []u8, next: []u8) bool {
 
 // One request to an https:// URL on a connection of its own, closed after
 // the response.
-fn fetch_tls(net: Net, a: Allocator, rng: Random, clock: Clock, roots: x509.CertList, method: []u8, form: []u8, w: Where, headers: []u8, body: []u8, opts: http.Options) !http.Response {
+fn fetch_tls(net: Net, a: Allocator, roots: x509.CertList, method: []u8, form: []u8, w: Where, headers: []u8, body: []u8, opts: http.Options) !http.Response {
     const host = http.url_host(form, w.u)
     // The timeout bounds the handshake's reads and writes too.
     const conn = try net.tcp_connect(host, w.u.port)
@@ -140,7 +140,7 @@ fn fetch_tls(net: Net, a: Allocator, rng: Random, clock: Clock, roots: x509.Cert
         conn.close()
         return e
     }
-    var c = try tls.client_with(a, rng, clock, roots, conn, host, o)
+    var c = try tls.client_with(a, roots, conn, host, o)
     defer c.close(a)
     const all = a.concat(headers, "Connection: close\r\n")
     defer a.free(all)
@@ -174,33 +174,33 @@ fn fetch_tls(net: Net, a: Allocator, rng: Random, clock: Clock, roots: x509.Cert
 }
 
 // One request, to an https:// or http:// URL.
-fn fetch_once(net: Net, a: Allocator, rng: Random, clock: Clock, roots: x509.CertList, method: []u8, url: []u8, headers: []u8, body: []u8, opts: http.Options) !http.Response {
+fn fetch_once(net: Net, a: Allocator, roots: x509.CertList, method: []u8, url: []u8, headers: []u8, body: []u8, opts: http.Options) !http.Response {
     var form: Buf(u8) = .empty
     defer a.free(form)
     const w = try locate(a, url, &form)
     if (!w.secure) {
         return http.fetch_once(net, a, method, url, headers, body, opts)
     }
-    return fetch_tls(net, a, rng, clock, roots, method, form[0..], w, headers, body, opts)
+    return fetch_tls(net, a, roots, method, form[0..], w, headers, body, opts)
 }
 
 // method url (https:// or http://) with headers (each ending in \r\n; not
 // Host, Content-Length or Connection, which fetch writes) and body, as
 // std/http's fetch, the server of an https:// URL checked against roots
-// (tls.client says how) at clock's time. With opts.redirects above 0 it
+// (tls.client says how) as it is now. With opts.redirects above 0 it
 // follows that many: a 303, or a 301 or 302 after a POST, as a GET
 // without the body; a 307 or 308 as it was; never from https:// to
 // http://. A redirect to another scheme, host or port goes without the
 // caller's headers. Fails as http.parse_url, net.tcp_connect,
 // tls.client_with and http.parse_response do.
-fn fetch(net: Net, a: Allocator, rng: Random, clock: Clock, roots: x509.CertList, method: []u8, url: []u8, headers: []u8, body: []u8, opts: http.Options) !http.Response {
+fn fetch(net: Net, a: Allocator, roots: x509.CertList, method: []u8, url: []u8, headers: []u8, body: []u8, opts: http.Options) !http.Response {
     var current = a.concat(url, "")
     defer a.free(current)
     var get = false
     var hops = 0
     while (true) {
         const own = if (same_origin(a, url, current[0..])) headers else ""
-        const resp = try fetch_once(net, a, rng, clock, roots, if (get) "GET" else method, current[0..], own, if (get) "" else body, opts)
+        const resp = try fetch_once(net, a, roots, if (get) "GET" else method, current[0..], own, if (get) "" else body, opts)
         if (hops >= opts.redirects or !http.is_redirect(resp.status)) {
             return resp
         }

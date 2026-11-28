@@ -20,7 +20,7 @@
 //
 //     const trusted = try roots.system(a, files)    // once, for any number
 //     defer a.free(trusted)                        // of connections
-//     var c = try tls.client(a, rng, clock, trusted, try net.tcp_connect(host, 443), host)
+//     var c = try tls.client(a, trusted, try net.tcp_connect(host, 443), host)
 //     defer c.close(a)
 //     try c.write(a, "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
 //     var buf: Buf(u8) = .empty
@@ -29,8 +29,10 @@
 //
 // client_with offers more (Options: ALPN protocols); client_unverified
 // connects without checking who answers, for tests.
-uses alloc, net, rand, time
+uses alloc, net
 
+const rand = @import("std/rand")
+const time = @import("std/time")
 const tls_client = @import("client.egg")
 const record = @import("record.egg")
 const ec = @import("ec.egg")
@@ -117,50 +119,50 @@ const TlsConn = owned struct {
 }
 
 // A TLS connection to host over conn. The server must prove it is host,
-// with a certificate chain to one of roots, valid now (by clock), and
-// sign the handshake with its key (tls/client says how). roots is only
-// read: each connection keeps a copy. On any failure conn is closed.
-fn client(a: Allocator, rng: Random, clock: Clock, roots: x509.CertList, sink conn: TcpConn, host: []u8) !TlsConn {
+// with a certificate chain to one of roots, valid now (by the system's
+// clock), and sign the handshake with its key (tls/client says how).
+// roots is only read: each connection keeps a copy. On any failure conn is closed.
+fn client(a: Allocator, roots: x509.CertList, sink conn: TcpConn, host: []u8) !TlsConn {
     const none = Options.empty()
     defer a.free(none)
-    return connect(a, rng, conn, host, true, roots, clock.now() / 1000000000, none)
+    return connect(a, conn, host, true, roots, time.now() / 1000000000, none)
 }
 
 // client, offering what opts holds too: ALPN protocols, say, after which
 // alpn() is the one the server chose. A server that takes none of them
 // may go on without ALPN, or refuse with the alert no_application_protocol
 // (error.AlertReceived; tls/client's alert() is 120). opts is only read.
-fn client_with(a: Allocator, rng: Random, clock: Clock, roots: x509.CertList, sink conn: TcpConn, host: []u8, opts: Options) !TlsConn {
-    return connect(a, rng, conn, host, true, roots, clock.now() / 1000000000, opts)
+fn client_with(a: Allocator, roots: x509.CertList, sink conn: TcpConn, host: []u8, opts: Options) !TlsConn {
+    return connect(a, conn, host, true, roots, time.now() / 1000000000, opts)
 }
 
 // A TLS connection over conn **that does not check the server's
 // certificate**: anyone between here and host can read and change all of
 // it. Only for tests against a server of one's own.
-fn client_unverified(a: Allocator, rng: Random, sink conn: TcpConn, host: []u8) !TlsConn {
+fn client_unverified(a: Allocator, sink conn: TcpConn, host: []u8) !TlsConn {
     const none = x509.CertList.empty()
     defer a.free(none)
     const defaults = Options.empty()
     defer a.free(defaults)
-    return connect(a, rng, conn, host, false, none, 0, defaults)
+    return connect(a, conn, host, false, none, 0, defaults)
 }
 
-fn connect(a: Allocator, rng: Random, sink conn: TcpConn, host: []u8, verify: bool, roots: x509.CertList, now: i64, opts: Options) !TlsConn {
+fn connect(a: Allocator, sink conn: TcpConn, host: []u8, verify: bool, roots: x509.CertList, now: i64, opts: Options) !TlsConn {
     var shares = tls_client.Shares{ .x25519 = @splat(0), .p256 = @splat(0), .p384 = @splat(0) }
     defer @secureZero(&shares)
-    rng.fill(&shares.x25519[0..])
+    rand.fill(&shares.x25519[0..])
     // P-256 and P-384 secrets are below their group's order, as all but
     // about one random value in 2^32 (P-256) or 2^194 (P-384) are.
-    rng.fill(&shares.p256[0..])
+    rand.fill(&shares.p256[0..])
     while (!scalar_ok(ec.p256(), shares.p256[0..])) {
-        rng.fill(&shares.p256[0..])
+        rand.fill(&shares.p256[0..])
     }
-    rng.fill(&shares.p384[0..])
+    rand.fill(&shares.p384[0..])
     while (!scalar_ok(ec.p384(), shares.p384[0..])) {
-        rng.fill(&shares.p384[0..])
+        rand.fill(&shares.p384[0..])
     }
     var random: [32]u8 = @splat(0)
-    rng.fill(&random[0..])
+    rand.fill(&random[0..])
     var c = tls_client.Client.start_options(a, shares, random, host, opts) catch |e| {
         conn.close()
         return e
