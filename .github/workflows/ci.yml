@@ -12,7 +12,7 @@ env:
   # The oldest Egg this package supports (README): std/time's now and
   # std/rand came in 0.2.3 (femto/egg#151).
   EGG_REPO: femto/egg
-  EGG_REF: 0d8135dc08d1eaa0691992a447b8650d6fdbb24a # main after femto/egg#151; v0.2.3 once tagged
+  EGG_REF: 91de860f6f6a4b863b856773b8f9e103ca798e4e # v0.2.3
 
 jobs:
   test:
