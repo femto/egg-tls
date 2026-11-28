@@ -9,7 +9,7 @@
 // SHA-256 EGG_TLS_SHA256, holding EGG_TLS_HAS and not EGG_TLS_LACKS, as
 // far as each is set; or with EGG_TLS_EXPECT, fetch must fail with that
 // error.
-uses io, alloc, args, net, rand, fs, time
+uses io, alloc, args, net, fs
 
 const https = @import("tls/https")
 const roots = @import("tls/roots")
@@ -18,7 +18,7 @@ const sha256 = @import("tls/sha256")
 const http = @import("std/http")
 const text = @import("std/text")
 
-fn main(io: Io, a: Allocator, args: Args, net: Net, rng: Random, files: Fs, clock: Clock) !void {
+fn main(io: Io, a: Allocator, args: Args, net: Net, files: Fs) !void {
     const url = args.env("EGG_TLS_URL") orelse return
     const ca_path = args.env("EGG_TLS_CA") orelse return
     var trusted = x509.CertList.empty()
@@ -38,7 +38,7 @@ fn main(io: Io, a: Allocator, args: Args, net: Net, rng: Random, files: Fs, cloc
     const method = args.env("EGG_TLS_METHOD") orelse "GET"
     const body = args.env("EGG_TLS_BODY") orelse ""
     const expect = args.env("EGG_TLS_EXPECT") orelse ""
-    const r = https.fetch(net, a, rng, clock, trusted, method, url, headers[0..], body, opts) catch |e| {
+    const r = https.fetch(net, a, trusted, method, url, headers[0..], body, opts) catch |e| {
         if (@len(expect) > 0 and @errorName(e) == expect) {
             io.print("refused: ", expect)
             return

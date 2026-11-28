@@ -15,14 +15,14 @@ RFC's test vectors:
 5. certificates: ECDSA on P-256 and P-384, RSA, DER, X.509, the system's
    CA bundle, host names, checked in the handshake (done). Ed25519 later
 
-It needs [Egg](https://github.com/femto/egg) 0.2.1 or later (for
-wrapping arithmetic `+%`, `rng.fill` into an array, `@secureZero`,
-`@mulWide`, and per-platform files, which pick the system's roots). In
+It needs [Egg](https://github.com/femto/egg) 0.2.3 or later, where the
+clock and random bytes are std/time and std/rand rather than
+capabilities (tls 0.2 is for Egg 0.2.1 and 0.2.2). In
 a project's `clutch.toml`:
 
 ```toml
 [dependencies]
-tls = "0.2"
+tls = "0.3"
 ```
 
 ## The hashes
@@ -119,19 +119,20 @@ against the GCM paper's test cases and OpenSSL.
 ## X25519
 
 ```egg
-uses io, rand
+uses io
 
+const rand = @import("std/rand")
 const x25519 = @import("tls/x25519")
 
-fn main(io: Io, rng: Random) !void {
+fn main(io: Io) !void {
     var mine: [32]u8 = @splat(0)
     defer @secureZero(&mine)                       // gone when main returns
-    rng.fill(&mine[0..])                           // 32 random bytes, in place
+    rand.fill(&mine[0..])                          // 32 random bytes, in place
     const ours = x25519.public_key(mine)           // sent to the peer
     // The peer's public key, received from it; made up here.
     var other: [32]u8 = @splat(0)
     defer @secureZero(&other)
-    rng.fill(&other[0..])
+    rand.fill(&other[0..])
     const theirs = x25519.public_key(other)
     var shared = try x25519.shared(mine, theirs)   // error.WeakKey if all zeros
     defer @secureZero(&shared)
@@ -152,16 +153,16 @@ one of the roots you give, valid now, naming the host, and the server's
 signature over the handshake with that certificate's key.
 
 ```egg
-uses io, alloc, net, rand, fs, time
+uses io, alloc, net, fs
 
 const tls = @import("tls")
 const roots = @import("tls/roots")
 
-fn main(io: Io, a: Allocator, net: Net, rng: Random, files: Fs, clock: Clock) !void {
+fn main(io: Io, a: Allocator, net: Net, files: Fs) !void {
     const trusted = try roots.system(a, files)    // once, for every connection
     defer a.free(trusted)
     const conn = try net.tcp_connect("example.com", 443)
-    var c = try tls.client(a, rng, clock, trusted, conn, "example.com")
+    var c = try tls.client(a, trusted, conn, "example.com")
     defer c.close(a)                               // close_notify, then the socket
     try c.write(a, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
     var buf: Buf(u8) = .empty
@@ -174,7 +175,7 @@ fn main(io: Io, a: Allocator, net: Net, rng: Random, files: Fs, clock: Clock) !v
 
 A failure is the check's error: `UnknownIssuer`, `HostMismatch`,
 `Expired`, `BadSignature` and the rest of tls/x509's, or the
-handshake's. `tls.client_unverified(a, rng, conn, host)` connects
+handshake's. `tls.client_unverified(a, conn, host)` connects
 **without checking who answers** (anyone on the path can read and change
 everything), for tests against a server of your own.
 
@@ -202,7 +203,7 @@ close_notify is `error.Truncated`.
     defer a.free(opts)
     try opts.add_alpn(a, "h2")                     // 1 to 255 bytes each
     try opts.add_alpn(a, "http/1.1")
-    var c = try tls.client_with(a, rng, clock, trusted, conn, "example.com", opts)
+    var c = try tls.client_with(a, trusted, conn, "example.com", opts)
     defer c.close(a)
     io.print(c.alpn())                             // "h2", "http/1.1" or ""
 ```
@@ -236,18 +237,18 @@ request and `Response`, over a connection that checks the server as
 `tls.client` does.
 
 ```egg
-uses io, alloc, net, rand, fs, time
+uses io, alloc, net, fs
 
 const https = @import("tls/https")
 const roots = @import("tls/roots")
 const http = @import("std/http")
 
-fn main(io: Io, a: Allocator, net: Net, rng: Random, files: Fs, clock: Clock) !void {
+fn main(io: Io, a: Allocator, net: Net, files: Fs) !void {
     const trusted = try roots.system(a, files)     // once, for every request
     defer a.free(trusted)
     var opts = http.options()                      // 30 s, 16 MiB, no redirects
     opts.redirects = 5
-    const r = try https.fetch(net, a, rng, clock, trusted, "GET", "https://example.com/", "", "", opts)
+    const r = try https.fetch(net, a, trusted, "GET", "https://example.com/", "", "", opts)
     defer r.deinit(a)
     io.print(r.status, " ", r.header("Content-Type") orelse "", " ", @len(r.body))
 }
@@ -270,20 +271,21 @@ ECDH and ECDSA verification on the NIST curves, as TLS key shares and
 certificates use them:
 
 ```egg
-uses io, rand
+uses io
 
+const rand = @import("std/rand")
 const ec = @import("tls/ec")
 const ecdsa = @import("tls/ecdsa")
 
-fn main(io: Io, rng: Random) !void {
+fn main(io: Io) !void {
     const c = ec.p384()                              // or ec.p256()
     var mine: [48]u8 = @splat(0)                     // room for either curve
     defer @secureZero(&mine)
-    rng.fill(&mine[0..c.size])                       // c.size bytes: 32 or 48
+    rand.fill(&mine[0..c.size])                      // c.size bytes: 32 or 48
     // A secret must be below the group's order: draw again if not
     // (about one value in 2^32 on P-256; public_key would say BadScalar).
     while (!usable(c, mine[0..c.size])) {
-        rng.fill(&mine[0..c.size])
+        rand.fill(&mine[0..c.size])
     }
     var ours: [97]u8 = @splat(0)                     // 1 + 2 * c.size bytes
     try ec.public_key(c, mine[0..c.size], &ours[0..1 + 2 * c.size])
@@ -353,12 +355,13 @@ operation, every expected answer agreed by OpenSSL.
 it against, from the system's bundle or from PEM you give:
 
 ```egg
-uses io, alloc, fs, time
+uses io, alloc, fs
 
+const time = @import("std/time")
 const x509 = @import("tls/x509")
 const roots = @import("tls/roots")
 
-fn main(io: Io, a: Allocator, files: Fs, clock: Clock) !void {
+fn main(io: Io, a: Allocator, files: Fs) !void {
     const trusted = try roots.system(a, files)       // or roots.add_pem
     defer a.free(trusted)
     var chain = x509.CertList.empty()                 // the server's, leaf first,
@@ -369,7 +372,7 @@ fn main(io: Io, a: Allocator, files: Fs, clock: Clock) !void {
         defer a.free(der)
         try chain.add(a, der)
     }
-    x509.verify(chain, trusted, "example.com", clock.now() / 1000000000) catch |e| {
+    x509.verify(chain, trusted, "example.com", time.now() / 1000000000) catch |e| {
         io.print(@errorName(e))                       // UnknownIssuer, Expired, ...
     }
 }

@@ -9,10 +9,10 @@ permissions:
   contents: read
 
 env:
-  # The oldest Egg this package supports (README): per-platform files
-  # came in 0.2.1.
+  # The oldest Egg this package supports (README): std/time's now and
+  # std/rand came in 0.2.3 (femto/egg#151).
   EGG_REPO: femto/egg
-  EGG_REF: 5d032fb4b9ae32900f499cfc3d364b9558b5df59 # v0.2.1
+  EGG_REF: 0d8135dc08d1eaa0691992a447b8650d6fdbb24a # main after femto/egg#151; v0.2.3 once tagged
 
 jobs:
   test:
